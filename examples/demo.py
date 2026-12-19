@@ -1,4 +1,7 @@
-"""Fake agent: replays contact_form.ndjson one message at a time, then answers the `submit` action."""
+"""Fake agent: replays an NDJSON file (default contact_form.ndjson) one message at a time, then answers `submit`.
+
+Usage: python examples/demo.py [PORT] [FILE.ndjson]
+"""
 import asyncio
 import json
 import sys
@@ -10,14 +13,15 @@ from nicegui import ui
 
 from nicegui_a2ui import A2uiSurface
 
-LINES = (Path(__file__).parent / 'contact_form.ndjson').read_text().splitlines()
+FILE = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).parent / 'contact_form.ndjson'
+LINES = FILE.read_text().splitlines()
 
 
 @ui.page('/')
 async def page() -> None:
     def on_action(action: dict) -> None:
         print('OUTBOUND', json.dumps(action), flush=True)
-        name = action['context'].get('name')
+        name = action.get('context', {}).get('name')
         processor.process_messages([{'version': '1.0', 'updateDataModel': {
             'surfaceId': 'demo', 'path': '/status', 'value': f'Agent got submit from {name}.'}}])
 

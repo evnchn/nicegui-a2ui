@@ -11,17 +11,64 @@ from a2ui.core.processing import MessageProcessor
 from a2ui.core.resolution import NodeResolver, ResolvedBinding, is_component_node, is_writable
 from nicegui import ui
 
-# A2UI component type -> NiceGUI container factory. Leaf types are handled in `_build_leaf`.
-CONTAINERS: dict[str, Callable[[], ui.element]] = {
-    'Column': ui.column,
-    'Row': ui.row,
-    'Card': ui.card,
-}
-LEAVES = {'Text', 'Button', 'TextField'}
-
-
 def _value(raw: Any) -> Any:
     return raw.value if isinstance(raw, ResolvedBinding) else raw
+
+
+def _label(node: Any) -> str:
+    return str(_value(node.props.get('label')) or '')
+
+
+# A2UI component type -> NiceGUI container factory.
+CONTAINERS: dict[str, Callable[[Any], ui.element]] = {
+    'Column': lambda node: ui.column(),
+    'Row': lambda node: ui.row(),
+    'Card': lambda node: ui.card(),
+    'List': lambda node: ui.row() if _value(node.props.get('direction')) == 'horizontal' else ui.column(),
+}
+
+
+def _date_input(node: Any) -> ui.input:
+    date, time = _value(node.props.get('enableDate')), _value(node.props.get('enableTime'))
+    kind = 'datetime-local' if date and time else 'time' if time else 'date'
+    # ponytail: native browser picker; step=1 keeps the seconds of ISO values like 2025-01-01T08:00:00
+    return ui.input(_label(node)).props(f'type={kind} stack-label' + (' step=1' if time else ''))
+
+
+def _choice(node: Any) -> ui.element:
+    options = {o['value']: o.get('label', o['value']) for o in _value(node.props.get('options')) or []}
+    if _value(node.props.get('variant')) == 'mutuallyExclusive':
+        # ponytail: q-option-group has no label slot, so the label is aria-only; wrap in a q-field if it must show
+        radio = ui.radio(options)
+        radio.props['aria-label'] = _label(node)
+        return radio
+    return ui.select(options, label=_label(node), multiple=True).classes('min-w-40')
+
+
+def _slider(node: Any) -> ui.slider:
+    low, high = _value(node.props.get('min')) or 0, _value(node.props.get('max')) or 100
+    steps = _value(node.props.get('steps'))
+    slider = ui.slider(min=low, max=high, step=(high - low) / steps if steps else 1)
+    slider.props.update({'label': True, 'aria-label': _label(node)})
+    return slider
+
+
+def _is_single(view: ui.element) -> bool:
+    return isinstance(view, ui.radio)
+
+
+# Value-bearing A2UI types: factory, data-model value -> widget value, widget value -> data-model value.
+INPUTS: dict[str, tuple[Callable[[Any], ui.element], Callable[[Any, ui.element], Any], Callable[[Any, ui.element], Any]]] = {
+    'TextField': (lambda node: ui.input(_label(node)), lambda v, w: '' if v is None else v, lambda v, w: v),
+    'DateTimeInput': (_date_input, lambda v, w: v or '', lambda v, w: v),
+    'CheckBox': (lambda node: ui.checkbox(_label(node)), lambda v, w: bool(v), lambda v, w: v),
+    'Slider': (_slider, lambda v, w: v, lambda v, w: v),
+    'ChoicePicker': (_choice,
+                     lambda v, w: (v[0] if v else None) if _is_single(w) else list(v or []),
+                     lambda v, w: ([] if v is None else [v]) if _is_single(w) else list(v or [])),
+}
+VALIDATED = {'TextField', 'DateTimeInput', 'ChoicePicker'}
+LEAVES = {'Text', 'Button', 'Divider', *INPUTS}
 
 
 def _child_nodes(node: Any) -> list[Any]:
@@ -99,7 +146,7 @@ class A2uiSurface(ui.column):
         if node.state != 'resolved':
             view = ui.element('div')  # placeholder: pending, unknown-type or cyclic
         elif node.type in CONTAINERS:
-            view = CONTAINERS[node.type]()
+            view = CONTAINERS[node.type](node)
         elif node.type in LEAVES:
             view = self._build_leaf(node)
         else:
@@ -123,11 +170,17 @@ class A2uiSurface(ui.column):
             return ui.label(str(_value(node.props.get('text')) or ''))
         if node.type == 'Button':
             return ui.button(on_click=lambda n=node: self._invoke(n))
-        # TextField: user input writes through the writable binding; core then re-emits dependents.
-        field = ui.input(label=str(_value(node.props.get('label')) or ''), value=_value(node.props.get('value')) or '')
-        field.on_value_change(lambda e, n=node: self._write(n, 'value', e.value))
-        _apply_validation(field, node)
-        return field
+        if node.type == 'Divider':
+            divider = ui.separator()
+            return divider.props('vertical') if _value(node.props.get('axis')) == 'vertical' else divider
+        # Inputs: user input writes through the writable binding; core then re-emits dependents.
+        factory, to_widget, from_widget = INPUTS[node.type]
+        widget = factory(node)
+        widget.value = to_widget(_value(node.props.get('value')), widget)  # type: ignore[attr-defined]
+        widget.on_value_change(lambda e, n=node, w=widget: self._write(n, 'value', from_widget(e.value, w)))
+        if node.type in VALIDATED:
+            _apply_validation(widget, node)
+        return widget
 
     def _invoke(self, node: Any) -> None:
         action = node.props.get('action')
@@ -146,11 +199,12 @@ class A2uiSurface(ui.column):
             return
         if node.type == 'Text':
             view.text = str(_value(node.props.get('text')) or '')  # type: ignore[attr-defined]
-        elif node.type == 'TextField':
-            value = _value(node.props.get('value')) or ''
+        elif node.type in INPUTS:
+            value = INPUTS[node.type][1](_value(node.props.get('value')), view)
             if view.value != value:  # type: ignore[attr-defined]
                 view.value = value  # type: ignore[attr-defined]
-            _apply_validation(view, node)
+            if node.type in VALIDATED:
+                _apply_validation(view, node)
         if node.type in CONTAINERS or node.type == 'Button':
             self._reconcile_children(node, view)
 

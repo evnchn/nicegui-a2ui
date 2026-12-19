@@ -95,6 +95,12 @@ def view_tree(element: ui.element) -> list[dict]:
             continue
         node: dict[str, Any] = {'id': child.props['data-a2ui-id'], 'type': child.props['data-a2ui-type'],
                                 'state': child.props['data-a2ui-state']}
+        if isinstance(child, (ui.checkbox, ui.slider, ui.select)):
+            node['value'] = child.value
+        if isinstance(child, ui.radio):
+            node['value'] = [] if child.value is None else [child.value]
+        if isinstance(child, ui.separator):
+            node['axis'] = 'vertical' if child.props.get('vertical') else 'horizontal'
         if isinstance(child, ui.label):
             node['text'] = child.text
         if isinstance(child, ui.input):
@@ -128,6 +134,24 @@ def assert_subset(expected: Any, actual: Any, path: str = '', exact: bool = Fals
         assert actual == expected, f'{path}: {actual!r} != {expected!r}'
 
 
+def send_input(user: User, target: str, value: Any) -> None:
+    """Write `value` through the rendered control the way a person (or the browser) would."""
+    interaction = user.find(marker=f'a2ui-{target}')
+    widget = next(iter(interaction.elements))
+    if isinstance(widget, ui.input):
+        interaction.clear().type(str(value))
+    elif isinstance(widget, ui.checkbox):
+        if widget.value != value:
+            interaction.click()
+    elif isinstance(widget, ui.radio):  # click the option's label
+        interaction.target = widget.options[value[0]]
+        interaction.click()
+    elif isinstance(widget, ui.slider):  # the event q-slider emits on drag
+        interaction.trigger('update:model-value', value)
+    else:
+        raise TypeError(f'no input path for {type(widget).__name__}')
+
+
 def find_view(surface: A2uiSurface, address: str) -> ui.element:
     """Resolve a node path like `root/children/0` against rendered elements."""
     tree_root = [e for e in surface.default_slot.children if 'data-a2ui-id' in e.props][0]
@@ -147,8 +171,51 @@ def _a2ui_children(element: ui.element) -> list[ui.element]:
     return out
 
 
-@pytest.mark.parametrize('case', CASES, ids=[c['name'] for c in CASES])
-async def test_case(user: User, case: dict) -> None:
+# Upstream a2ui_core gap (pinned 11eeb90, still on main 2026-12-19): a formatString whose `value` interpolates
+# `${...}` resolves once but never re-fires when the data changes; `{"@path": ...}` arguments do re-fire.
+# Repro: docs/core-gap-formatstring.md. These cases run in full as strict xfail (so an upstream fix turns them
+# red here), plus a variant that drops only the `text` checks on those interpolated Text nodes.
+CORE_GAP = 'a2ui_core: formatString ${...} interpolation is not reactive'
+CORE_GAP_CASES = {'dynamic_repeater_list_insert_delete_reorder_and_index',
+                  'two_way_binding_inputs_checkbox_choice_slider_datetime'}
+
+
+def _interpolated_ids(case: dict) -> set[str]:
+    ids = set()
+    for step in case['steps']:
+        for msg in step.get('messages', []):
+            for body in msg.values():
+                for comp in body.get('components', []) if isinstance(body, dict) else []:
+                    text = comp.get('text')
+                    if isinstance(text, dict) and text.get('@call') == 'formatString' and '${' in str(text.get('args')):
+                        ids.add(comp['id'])
+    return ids
+
+
+def _drop_text(tree: dict, ids: set[str]) -> dict:
+    out = {k: v for k, v in tree.items() if not (k == 'text' and tree.get('id') in ids)}
+    if 'children' in tree:
+        out['children'] = [_drop_text(c, ids) for c in tree['children']]
+    return out
+
+
+PARAMS = []
+for _case in CASES:
+    if _case['name'] in CORE_GAP_CASES:
+        PARAMS.append(pytest.param(_case, False, id=_case['name'], marks=pytest.mark.xfail(reason=CORE_GAP, strict=True)))
+        PARAMS.append(pytest.param(_case, True, id=_case['name'] + '[minus-core-gap]'))
+    else:
+        PARAMS.append(pytest.param(_case, False, id=_case['name']))
+
+
+@pytest.mark.parametrize('case, minus_core_gap', PARAMS)
+async def test_case(user: User, case: dict, minus_core_gap: bool) -> None:
+    if minus_core_gap:
+        ids = _interpolated_ids(case)
+        case = copy.deepcopy(case)
+        for step in case['steps'][1:]:  # the first render is correct; the gap starts at the first data change
+            if step.get('expectViewTree'):
+                step['expectViewTree'] = _drop_text(step['expectViewTree'], ids)
     reason = _skip_reason(case)
     if reason:
         pytest.skip(reason)
@@ -172,7 +239,7 @@ async def test_case(user: User, case: dict) -> None:
             processor.process_messages(copy.deepcopy(step['messages']))
             surface.sync()
         elif step['op'] == 'user_input':
-            user.find(marker=f'a2ui-{step["targetNode"]}').clear().type(str(step['inputValue']))
+            send_input(user, step['targetNode'], step['inputValue'])
         elif step['op'] == 'user_gesture':
             user.find(marker=f'a2ui-{step["targetNode"]}').click()
         elif step['op'] == 'unmount_surface':
