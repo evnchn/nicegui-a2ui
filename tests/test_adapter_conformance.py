@@ -24,6 +24,21 @@ from nicegui_a2ui.surface import CONTAINERS, LEAVES
 UPSTREAM = Path(__file__).parent.parent / 'a2ui-upstream'
 CASES = yaml.safe_load((UPSTREAM / 'conformance/core/adapter_conformance.yaml').read_text())
 
+def _outbound_schema() -> Any:
+    """Validator for v1.0 renderer-to-agent envelopes, resolving the spec's relative $refs from disk."""
+    import json
+
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+    folder = UPSTREAM / 'specification/v1_0/json'
+    docs = {p.name: json.loads(p.read_text()) for p in folder.glob('*.json')}
+    registry = Registry().with_resources(
+        [(doc.get('$id', name), Resource.from_contents(doc)) for name, doc in docs.items()] +
+        [(name, Resource.from_contents(doc)) for name, doc in docs.items()])
+    return Draft202012Validator(docs['renderer_to_agent.json'], registry=registry)
+
+
+OUTBOUND_SCHEMA = _outbound_schema()
 SUPPORTED_TYPES = set(CONTAINERS) | LEAVES
 SUPPORTED_OPS = {'process_messages', 'user_input', 'user_gesture', 'unmount_surface'}
 SUPPORTED_EXPECT = {'expectViewTree', 'expectDataModel', 'expectActions', 'expectOutbound',
@@ -93,20 +108,22 @@ def view_tree(element: ui.element) -> list[dict]:
     return out
 
 
-def assert_subset(expected: Any, actual: Any, path: str = '') -> None:
+def assert_subset(expected: Any, actual: Any, path: str = '', exact: bool = False) -> None:
     if isinstance(expected, dict) and expected == {'$match': 'any'}:
         assert actual is not None, path
     elif isinstance(expected, dict):
         assert isinstance(actual, dict), f'{path}: expected object, got {actual!r}'
+        if exact:
+            assert set(actual) == set(expected), f'{path}: keys {sorted(actual)} != {sorted(expected)}'
         for key, value in expected.items():
             if key == 'children':
                 assert len(actual.get('children', [])) == len(value), f'{path}/children: {actual.get("children")}'
             assert key in actual, f'{path}: missing {key!r} in {actual!r}'
-            assert_subset(value, actual[key], f'{path}/{key}')
+            assert_subset(value, actual[key], f'{path}/{key}', exact)
     elif isinstance(expected, list):
         assert isinstance(actual, list) and len(actual) == len(expected), f'{path}: {actual!r} != {expected!r}'
         for i, (e, a) in enumerate(zip(expected, actual)):
-            assert_subset(e, a, f'{path}/{i}')
+            assert_subset(e, a, f'{path}/{i}', exact)
     else:
         assert actual == expected, f'{path}: {actual!r} != {expected!r}'
 
@@ -146,7 +163,7 @@ async def test_case(user: User, case: dict) -> None:
 
     await user.open('/')
     surface = holder['surface']
-    identities: dict[str, int] = {}
+    identities: dict[str, ui.element] = {}
 
     for index, step in enumerate(case['steps']):
         where = f'step {index} ({step["op"]})'
@@ -176,7 +193,9 @@ async def test_case(user: User, case: dict) -> None:
             assert_subset(step['expectActions'], got, f'{where} actions')
         if 'expectOutbound' in step:
             outbound = [{'version': '1.0', 'action': a} for a in actions]
-            assert_subset(step['expectOutbound'], outbound, f'{where} outbound')
+            for envelope in outbound:
+                OUTBOUND_SCHEMA.validate(envelope)
+            assert_subset(step['expectOutbound'], outbound, f'{where} outbound', exact=True)
         if step.get('expectSurfaceRemoved'):
             assert processor.model.get_surface('adapter_surface') is None, where
             assert view_tree(surface) == [], where
@@ -184,9 +203,9 @@ async def test_case(user: User, case: dict) -> None:
             assert surface.active_subscriptions == step['expectActiveSubscriptions'], where
         for address in step.get('expectSameViewIdentity', []):
             assert address in identities, f'{where}: {address} did not exist before the step'
-            assert id(find_view(surface, address)) == identities[address], f'{where}: {address} remounted'
+            assert find_view(surface, address) is identities[address], f'{where}: {address} remounted'
         for address in _known_addresses(surface):
-            identities[address] = id(find_view(surface, address))
+            identities[address] = find_view(surface, address)
 
 
 def _known_addresses(surface: A2uiSurface) -> list[str]:
