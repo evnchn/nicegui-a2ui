@@ -34,6 +34,8 @@ Agent text is always rendered with `ui.label`, never as HTML or markdown.
 
 `active_subscriptions` counts the adapter's own listeners, not the core's.
 
+Second-lineage review: GLM-5.3 via `twoturn-review` (Codex was out of quota) scored it 7/10 and found the harness not hollow. Of its 7 findings, 1 was fixed: a missing identity address now fails as an assertion instead of a KeyError. 1 was refuted by a run: `a2ui_core` coerces bound values to strings, so `0` arrives as `'0'` and the `or ''` falsy concern cannot fire. The other 5 were cleared by checking the code or the passing cases.
+
 ## Run
 
 ```bash
