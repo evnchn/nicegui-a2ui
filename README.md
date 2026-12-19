@@ -29,7 +29,7 @@ Agent text is always rendered with `ui.label`, never as HTML or markdown.
 
 - 8 of 22 cases pass: tree order, inline v1.0 render, pending-placeholder upgrade, two-way binding, event vs local function action, validation severities, unmount teardown, deleteSurface.
 - 14 are skipped, each with its reason (`pytest -rs`): components not built yet (List, Tabs, Modal, media, CheckBox/Slider/ChoicePicker/DateTimeInput, Divider), and assertions not implemented (expectErrors, expectAccessibilityTree, expectNewViewIdentity, expectDisposedNodes, inline catalogs, strictMode).
-- Mutation check: eight deliberate adapter bugs each turn at least one passing case red. The bugs: reversed child order, a dropped binding write, no text update, no validation, no click, no subscription release, and a blank initial label, and a remount on every update.
+- Mutation check: eight deliberate adapter bugs each turn at least one passing case red. The bugs: reversed child order, a dropped binding write, no text update, no validation, no click, no subscription release, a blank initial label, and a remount on every update.
 - Real browser: `examples/demo.py` replays `examples/contact_form.ndjson` over the websocket, one message every 0.3 s. Chromium showed the streamed form with the email error. Typing a valid email cleared the error. Clicking Send emitted the outbound action with the typed context, and the fake agent's `updateDataModel` reply re-rendered the status text (`docs/demo-after-submit.png`).
 
 `active_subscriptions` counts the adapter's own listeners, not the core's.
