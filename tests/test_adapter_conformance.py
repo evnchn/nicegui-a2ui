@@ -183,6 +183,7 @@ async def test_case(user: User, case: dict) -> None:
         if 'expectActiveSubscriptions' in step:
             assert surface.active_subscriptions == step['expectActiveSubscriptions'], where
         for address in step.get('expectSameViewIdentity', []):
+            assert address in identities, f'{where}: {address} did not exist before the step'
             assert id(find_view(surface, address)) == identities[address], f'{where}: {address} remounted'
         for address in _known_addresses(surface):
             identities[address] = id(find_view(surface, address))
