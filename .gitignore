@@ -1,0 +1,6 @@
+.venv/
+a2ui-upstream/
+__pycache__/
+.nicegui/
+.pytest_cache/
+.playwright-mcp/
