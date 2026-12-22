@@ -19,7 +19,7 @@ from nicegui import ui
 from nicegui.testing import User
 
 from nicegui_a2ui import A2uiSurface
-from nicegui_a2ui.surface import CONTAINERS, LEAVES
+from nicegui_a2ui.surface import CONTAINERS, LEAVES, widget_of
 
 UPSTREAM = Path(__file__).parent.parent / 'a2ui-upstream'
 CASES = yaml.safe_load((UPSTREAM / 'conformance/core/adapter_conformance.yaml').read_text())
@@ -95,16 +95,18 @@ def view_tree(element: ui.element) -> list[dict]:
             continue
         node: dict[str, Any] = {'id': child.props['data-a2ui-id'], 'type': child.props['data-a2ui-type'],
                                 'state': child.props['data-a2ui-state']}
-        if isinstance(child, (ui.checkbox, ui.slider, ui.select)):
-            node['value'] = child.value
-        if isinstance(child, ui.radio):
-            node['value'] = [] if child.value is None else [child.value]
+        widget = widget_of(child)
+        if isinstance(widget, (ui.checkbox, ui.slider, ui.select)):
+            node['value'] = widget.value
+        if isinstance(widget, ui.radio):
+            node['value'] = [] if widget.value is None else [widget.value]
         if isinstance(child, ui.separator):
             node['axis'] = 'vertical' if child.props.get('vertical') else 'horizontal'
         if isinstance(child, ui.label):
             node['text'] = child.text
         if isinstance(child, ui.input):
             node['value'] = child.value
+        if 'data-a2ui-validation' in child.props:
             node['isValid'] = not child.props.get('error')
             node['validationErrors'] = child.props['error-message'].split('\n') if child.props.get('error') else []
             node['validationResults'] = child.props.get('data-a2ui-validation', [])
