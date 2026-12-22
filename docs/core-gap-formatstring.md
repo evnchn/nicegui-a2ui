@@ -1,6 +1,6 @@
 # Upstream gap: interpolated formatString is not reactive in Python a2ui_core
 
-Found 2026-12-19 while building List and the input components. Upstream checkout pinned at `11eeb90`. As of 2026-12-19, nothing on upstream main touches this.
+Found 2026-12-19 while building List and the input components, on upstream commit `11eeb90`. Still present in `a2ui-core` 0.10.0 from PyPI (checked 2026-12-22).
 
 A `formatString` call whose `value` interpolates data (`"x=${/x}"`, `"${@index()}: ${name}"`) resolves correctly the first time. It never fires again when the data changes. The same function with an `{"@path": ...}` argument does fire again.
 
@@ -19,4 +19,4 @@ Effect on the official adapter cases:
 
 The data model and the widget values are correct in both cases. Only the interpolated Text lags. The harness runs both cases in full as strict xfail, and a `[minus-core-gap]` variant that skips only the `text` checks on interpolated Text nodes.
 
-Not reported upstream. Filing an issue on a2ui-project/a2ui is an outward post, which is Evan's call.
+Not reported upstream yet.

@@ -2,8 +2,20 @@
 name = "nicegui-a2ui"
 version = "0.0.1"
 description = "Render A2UI (agent-to-UI protocol) surfaces with NiceGUI, on top of upstream a2ui_core"
+readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
-dependencies = ["nicegui>=4.2", "a2ui-core"]
+dependencies = ["nicegui>=4.2", "a2ui-core>=0.10"]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "pyyaml", "jsonschema", "referencing"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["nicegui_a2ui"]
 
 [tool.pytest.ini_options]
 addopts = "-p nicegui.testing.user_plugin"

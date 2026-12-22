@@ -1,67 +1,80 @@
 # nicegui-a2ui
 
-Render [A2UI](https://a2ui.org) surfaces (Google's agent-to-UI protocol, v1.0) with NiceGUI.
+Render [A2UI](https://a2ui.org) v1.0 surfaces, the agent-to-UI protocol started by Google, with [NiceGUI](https://nicegui.io). An agent streams JSON messages; they become live NiceGUI elements, and clicks and typing go back to the agent.
 
-Early, private, not on PyPI. It covers 12 of the 18 basic-catalog components and runs against the official adapter conformance cases.
+Early and unofficial: not affiliated with Zauberzeug or the A2UI project, and not on PyPI. It covers 12 of the 18 basic-catalog components.
 
-![streamed contact form](docs/demo-streamed.png)
+![A contact form streamed by a fake agent, with a validation error on the email field](docs/demo-streamed.png)
 
-## Why this is thin
+## Try it
 
-The 2026-12-15 research notes (`~/agentic/a2ui-nicegui/notes.md`) planned a `surface.py` with its own validation, data model and bindings. That plan is out of date. Upstream now ships a Python core SDK, `a2ui_core`, which already handles messages, validation, the data model, JSON-pointer bindings, checks and actions (`MessageProcessor` and `NodeResolver`). So this package is only the adapter. It maps the resolved `ComponentNode` tree onto NiceGUI elements and keeps them in sync. The core code is in `nicegui_a2ui/surface.py`, about 240 lines.
+```bash
+git clone https://github.com/evnchn/nicegui-a2ui && cd nicegui-a2ui
+uv run examples/demo.py 8080                         # contact form
+uv run examples/demo.py 8080 examples/inputs.ndjson  # every input widget
+```
 
-Agent text is always rendered with `ui.label`, never as HTML or markdown.
+Open http://localhost:8080. The "agent" is a script that replays an NDJSON file, so no API key is needed.
 
-## What works
+## Use it
+
+```python
+from a2ui.core.basic_catalog import BasicCatalog
+from a2ui.core.processing import MessageProcessor
+from nicegui import ui
+from nicegui_a2ui import A2uiSurface
+
+@ui.page('/')
+def page():
+    processor = MessageProcessor([BasicCatalog('1.0')], action_handler=print)  # user actions, to send to your agent
+    surface = A2uiSurface(processor, 'demo')  # the surfaceId your agent uses
+
+    def on_message(message: dict):  # call this for each A2UI message from your agent
+        processor.process_messages([message])
+        surface.sync()  # mounts the surface once it exists, unmounts it once deleted
+```
+
+Upstream's [`a2ui-core`](https://pypi.org/project/a2ui-core/) does the protocol work: messages, validation, data model, bindings and actions. This package is only the adapter, one file of about 240 lines: [`nicegui_a2ui/surface.py`](nicegui_a2ui/surface.py). Agent text is always rendered with `ui.label`, never as HTML or markdown.
+
+## Components
 
 | A2UI | NiceGUI |
 |---|---|
-| Column, Row, Card | `ui.column`, `ui.row`, `ui.card`; children are kept by node identity and reordered in place |
-| Text | `ui.label`, updated when its binding changes |
-| Button | `ui.button` wrapping its child; a click calls the core action (an event goes out to the agent; a local functionCall runs locally) |
-| List | `ui.column` (`ui.row` when `direction` is horizontal); repeated rows keep their element across inserts, deletes and reorders |
-| TextField | `ui.input`; typing writes through the writable `@path` binding |
+| Column, Row, Card | `ui.column`, `ui.row`, `ui.card` |
+| List | `ui.column`, or `ui.row` when horizontal; rows keep their element across inserts, deletes and reorders |
+| Text | `ui.label` |
+| Button | `ui.button`; sends an event to the agent or runs a local function |
+| TextField | `ui.input` |
 | CheckBox | `ui.checkbox` |
-| ChoicePicker | `ui.radio` when `mutuallyExclusive`, `ui.select(multiple=True)` otherwise; the data model always holds a list |
-| Slider | `ui.slider`; `steps` sets the step size |
-| DateTimeInput | `ui.input` with the browser's native `date`, `time` or `datetime-local` type; ISO strings round-trip with seconds |
-| Divider | `ui.separator`, `vertical` when `axis` is vertical |
-| checks | an `error` severity sets Quasar `error`/`error-message`; `warning`/`info` set `hint` |
-| pending, unknown or cyclic node | an empty placeholder `div` |
+| ChoicePicker | `ui.radio` when `mutuallyExclusive`, otherwise a multi-select `ui.select` |
+| Slider | `ui.slider` |
+| DateTimeInput | `ui.input` with the browser's native date, time or date-time picker |
+| Divider | `ui.separator` |
+| validation checks | errors show as the field's error state; warnings and info show as hints |
 
-## Verification
+Known gaps:
 
-`tests/test_adapter_conformance.py` reads upstream's `conformance/core/adapter_conformance.yaml` from a pinned checkout (a2ui-project/a2ui `11eeb90`, 2026-12-18; the YAML is not vendored). It runs each case on NiceGUI's simulated `User`. The view tree is read back from the NiceGUI elements, not from the core node tree. Input and clicks go through `user.find(...).type()/.click()`.
+- Not built: Tabs, Modal, Image, Icon, Video, AudioPlayer. A component that is not supported renders as an empty placeholder.
+- Radio and slider labels are `aria-label` only, not visible on the page.
+- DateTimeInput does not apply `min`/`max`.
+- After the first render, only values, text, validation and children update. A later change to, say, a slider's `min`/`max` or a picker's `options` has no effect until the surface remounts.
+- Text built with an interpolated `formatString` (`"Hello ${/name}"`) does not update when the data changes. This is a bug in `a2ui-core` 0.10.0, not in the adapter: [details and repro](docs/core-gap-formatstring.md).
 
-- 9 of 22 cases pass in full: tree order, inline v1.0 render, pending-placeholder upgrade, two-way binding, event vs local function action, validation severities, unmount teardown, deleteSurface, Divider + Slider + DateTimeInput render.
-- 2 more cases (List repeater; CheckBox/ChoicePicker/Slider/DateTimeInput inputs) fail in full **because of an upstream core bug, not the adapter**: an interpolated `formatString` (`"${@index()}: ${name}"`) never re-renders when the data changes. See [docs/core-gap-formatstring.md](docs/core-gap-formatstring.md) for the 20-line repro. Both run as strict xfail, so an upstream fix turns them red here. Both also run as a `[minus-core-gap]` variant that skips only the `text` checks on those interpolated Text nodes after the first data change (the first render is still checked), and those variants pass: data-model writes, widget values, List structure and identity.
-- 11 are skipped, each with its reason (`pytest -rs`): components not built yet (Tabs, Modal, media), and assertions not implemented (expectErrors, expectAccessibilityTree, expectNewViewIdentity, expectDisposedNodes, inline catalogs, strictMode).
-- Input paths in the harness follow the widget: typing for text and date inputs, a click for the checkbox, a click on the option label for radios, and `update:model-value` (what q-slider emits on drag) for the slider. Multi-select ChoicePicker has no conformance case; the real-browser run below covers it.
-- Mutation check: 15 deliberate adapter bugs each turn at least one passing case red. The bugs: reversed child order, a dropped binding write, no text update, no validation, no click, no subscription release, a blank initial label, a remount on every update, an inverted checkbox write, an unwrapped radio value, a slider that ignores the model, a dropped date write, a divider that is never vertical, a List that rebuilds its rows, and a blank first render of every Text (caught by the minus-core-gap variants too).
-- Real browser: `examples/demo.py` replays `examples/contact_form.ndjson` over the websocket, one message every 0.3 s. Chromium showed the streamed form with the email error. Typing a valid email cleared the error. Clicking Send emitted the outbound action with the typed context, and the fake agent's `updateDataModel` reply re-rendered the status text (`docs/demo-after-submit.png`).
-- Real browser, inputs: `examples/demo.py PORT examples/inputs.ndjson` streams every new widget plus Text echoes bound by `@path`. In Chromium I clicked the checkbox, a radio option and a multi-select option, clicked the slider and typed a date-time. The echoes showed `true`, `["s"]`, `["cheese","olives"]`, `50` and `2025-01-31T09:30:15`. The List rendered Alpha, Gamma, Beta after the agent's reorder (`docs/inputs-after-interaction.png`).
+## Conformance
 
-`active_subscriptions` counts the adapter's own listeners, not the core's.
+The tests run upstream's own adapter conformance cases on NiceGUI's simulated user. Of 22 cases:
 
-What the readback really reads: `text`, `value`, `isValid` (the Quasar `error` prop), validation errors, hints and child order are real widget state. `id`, `type`, `state` and `validationResults` come from `data-a2ui-*` tags that the adapter stamps on each element, so those checks are partly circular. `data-a2ui-validation` exists only for this readback. View-identity checks compare element objects. `expectOutbound` is an exact match: only `{"$match": "any"}` is a wildcard, and every envelope is validated against `specification/v1_0/json/renderer_to_agent.json`. A missing `surfaceId`, a wrong version and an extra key are all rejected. A mutant that remounts the tree on every update turns `progressive_arrival` red on root identity.
-
-Second-lineage review: GLM-5.3, run in two turns with `twoturn-review`, stood in because Codex was out of quota. It ended **APPROVE_WITH_NOTES**. It withdrew 3 concerns once it saw real runs: falsy values (the core coerces TextField values to strings per the catalog schema, so `0` arrives as `'0'`), the pending-to-resolved upgrade (the core replaces the child node and the parent rebuilds it), and subscription counting. One fix came out of the review: a missing identity address is now an assertion. The data-tag circularity it flagged is disclosed above.
-
-A second GLM pass on the List and input slice scored it 7/10. Two fixes came out of it. The minus-core-gap variant used to drop Text checks on the first render too; it now drops them only after the first data change. Labels used to be interpolated into a props string, where a `"` broke it; they are now set as prop values. The frozen non-value props it flagged are listed under known gaps.
-
-## Run
+- **9 pass** in full.
+- **2 fail** because of the `formatString` bug above. They are marked as strict expected failures, so an upstream fix will turn them red here. A second variant of each, which skips only the affected text checks after the first data change, passes.
+- **11 are skipped**, each with a reason: components not built yet, or assertion types the harness does not check yet.
 
 ```bash
 git clone https://github.com/a2ui-project/a2ui a2ui-upstream && git -C a2ui-upstream checkout 11eeb90
-uv venv && uv pip install nicegui pyyaml pytest pytest-asyncio -e a2ui-upstream/python/a2ui_core
-PYTHONPATH=. .venv/bin/python -m pytest tests -rs
-PYTHONPATH=. .venv/bin/python examples/demo.py 8080
+uv run pytest -rsx
 ```
 
-## Next, if worth it
+The harness reads values, text, validation errors and child order from the real widgets. Component id, type, state and `validationResults` are read from `data-a2ui-*` tags that the adapter itself writes, so those checks are weaker evidence.
 
-1. List (repeater with `@index`) and Divider/CheckBox/Slider/ChoicePicker/DateTimeInput, which lift the skip count the most.
-2. Surface errors (`UNKNOWN_COMPONENT_TYPE`, `CYCLIC_REFERENCE`) as a visible diagnostic.
-3. A URL allowlist before Image/Video/AudioPlayer: upstream has a URL security policy, so use it rather than a bespoke one.
+## License
 
-Known gaps in this slice: the radio and slider labels are `aria-label` only (q-option-group and q-slider have no label slot), and DateTimeInput relies on the browser's native picker, so `min`/`max` are not applied yet. On an update only `value`, text, validation and children are re-applied: a later change to Divider `axis`, List `direction`, Slider `min`/`max`/`steps` or ChoicePicker `options` keeps the first value until the surface remounts.
+[MIT](LICENSE)
