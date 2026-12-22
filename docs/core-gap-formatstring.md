@@ -19,4 +19,4 @@ Effect on the official adapter cases:
 
 The data model and the widget values are correct in both cases. Only the interpolated Text lags. The harness runs both cases in full as strict xfail, and a `[minus-core-gap]` variant that skips only the `text` checks on interpolated Text nodes.
 
-Not reported upstream yet.
+Reported upstream on 2026-12-22: [a2ui-project/a2ui issue 4944](https://github.com/a2ui-project/a2ui/issues/4944).
